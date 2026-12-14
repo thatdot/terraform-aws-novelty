@@ -290,7 +290,7 @@ variable "enable_https" {
 }
 
 variable "domain_name" {
-  description = "Domain name for the deployment (e.g., 'novelty.example.com'). The module issues an ECDSA P-384 ACM certificate for it, unless certificate_arn is set, and creates its DNS record when hosted_zone_id is set."
+  description = "Domain name for the deployment (e.g., 'novelty.example.com'). The module issues an ECDSA P-384 ACM certificate for it, unless create_certificate is false, and creates its DNS record when hosted_zone_id is set."
   type        = string
   default     = null
 }
@@ -301,8 +301,15 @@ variable "hosted_zone_id" {
   default     = null
 }
 
+variable "create_certificate" {
+  description = "Issue an ECDSA P-384 ACM certificate for domain_name, validated through hosted_zone_id. Set false to use your own certificate through certificate_arn."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "certificate_arn" {
-  description = "ARN of an existing ACM certificate to use for HTTPS, instead of the one the module issues for domain_name."
+  description = "ARN of an existing ACM certificate to use for HTTPS. Requires create_certificate = false."
   type        = string
   default     = null
 

@@ -227,6 +227,7 @@ run "provided_certificate_is_used_as_is" {
     license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
     domain_name            = null
     hosted_zone_id         = null
+    create_certificate     = false
     certificate_arn        = "arn:aws:acm:us-west-2:123456789012:certificate/12345678-1234-1234-1234-123456789012"
   }
 
@@ -238,6 +239,54 @@ run "provided_certificate_is_used_as_is" {
   assert {
     condition     = length(aws_acm_certificate.this) == 0 && length(aws_route53_record.alb_alias) == 0
     error_message = "With certificate_arn and no domain, the module should issue no certificate and create no DNS record."
+  }
+}
+
+run "certificate_arn_needs_create_certificate_off" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    certificate_arn        = "arn:aws:acm:us-west-2:123456789012:certificate/12345678-1234-1234-1234-123456789012"
+  }
+
+  expect_failures = [
+    aws_acm_certificate.this,
+  ]
+}
+
+run "own_certificate_is_required_when_the_module_issues_none" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    create_certificate     = false
+  }
+
+  expect_failures = [
+    aws_lb_listener.https,
+  ]
+}
+
+run "certificate_created_in_same_configuration" {
+  command = plan
+
+  module {
+    source = "./tests/fixtures/inline_certificate"
+  }
+}
+
+run "dns_record_is_created_without_https" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    enable_https           = false
+  }
+
+  assert {
+    condition     = length(aws_route53_record.alb_alias) == 1 && output.alb_url == "http://novelty.example.com"
+    error_message = "With a domain and zone, the alias record should exist with HTTPS off, so that alb_url resolves."
   }
 }
 
