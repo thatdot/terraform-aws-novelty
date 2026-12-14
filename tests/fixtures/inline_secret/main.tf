@@ -15,4 +15,7 @@ module "novelty" {
   project_name           = "novelty-inline-secret"
   container_image        = var.container_image
   license_key_secret_arn = aws_secretsmanager_secret.license.arn
+
+  domain_name    = "novelty.example.com"
+  hosted_zone_id = "Z0123456789ABCDEFGHIJ"
 }
