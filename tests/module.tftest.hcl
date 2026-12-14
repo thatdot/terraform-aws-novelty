@@ -30,6 +30,8 @@ mock_provider "aws" {
 variables {
   project_name    = "novelty-test"
   container_image = "123456789012.dkr.ecr.us-west-2.amazonaws.com/thatdot/novelty:1.2.1"
+  domain_name     = "novelty.example.com"
+  hosted_zone_id  = "Z0123456789ABCDEFGHIJ"
 }
 
 run "defaults" {
@@ -160,22 +162,156 @@ run "rejects_malformed_inputs" {
   ]
 }
 
-run "https_listener_defaults_to_post_quantum_policy" {
+
+
+
+run "rejects_malformed_kms_key_arns" {
   command = plan
 
   variables {
     license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
-    enable_https           = true
+    secrets_kms_key_arns   = ["alias/my-key"]
+  }
+
+  expect_failures = [
+    var.secrets_kms_key_arns,
+  ]
+}
+
+run "https_is_on_by_default_with_a_cnsa_2_policy_and_p384_certificate" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+  }
+
+  assert {
+    condition     = aws_lb_listener.https[0].ssl_policy == "ELBSecurityPolicy-TLS13-1-3-CNSA2-INTEROP1-FIPS-PQ-2026-07"
+    error_message = "The HTTPS listener should exist by default and use the CNSA 2.0 policy."
+  }
+
+  assert {
+    condition     = aws_acm_certificate.this[0].key_algorithm == "EC_secp384r1" && aws_acm_certificate.this[0].domain_name == "novelty.example.com"
+    error_message = "The module should issue an ECDSA P-384 certificate for domain_name."
+  }
+
+  assert {
+    condition     = aws_lb_listener.http.default_action[0].type == "redirect"
+    error_message = "HTTP should redirect to HTTPS by default."
+  }
+
+  assert {
+    condition     = length(aws_route53_record.alb_alias) == 1 && output.alb_url == "https://novelty.example.com"
+    error_message = "The module should create the alias record and report the HTTPS URL of the domain."
+  }
+}
+
+run "https_needs_a_domain_or_a_certificate" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    domain_name            = null
+    hosted_zone_id         = null
+  }
+
+  expect_failures = [
+    aws_acm_certificate.this,
+  ]
+}
+
+run "provided_certificate_is_used_as_is" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    domain_name            = null
+    hosted_zone_id         = null
+    create_certificate     = false
     certificate_arn        = "arn:aws:acm:us-west-2:123456789012:certificate/12345678-1234-1234-1234-123456789012"
   }
 
   assert {
-    condition     = aws_lb_listener.https[0].ssl_policy == "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09"
-    error_message = "The HTTPS listener should default to the post-quantum TLS 1.2+ policy."
+    condition     = aws_lb_listener.https[0].certificate_arn == "arn:aws:acm:us-west-2:123456789012:certificate/12345678-1234-1234-1234-123456789012"
+    error_message = "A provided certificate should be used on the listener."
+  }
+
+  assert {
+    condition     = length(aws_acm_certificate.this) == 0 && length(aws_route53_record.alb_alias) == 0
+    error_message = "With certificate_arn and no domain, the module should issue no certificate and create no DNS record."
   }
 }
 
-run "kms_decrypt_defaults_to_any_key_through_secrets_services" {
+run "certificate_arn_needs_create_certificate_off" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    certificate_arn        = "arn:aws:acm:us-west-2:123456789012:certificate/12345678-1234-1234-1234-123456789012"
+  }
+
+  expect_failures = [
+    aws_acm_certificate.this,
+  ]
+}
+
+run "own_certificate_is_required_when_the_module_issues_none" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    create_certificate     = false
+  }
+
+  expect_failures = [
+    aws_lb_listener.https,
+  ]
+}
+
+run "certificate_created_in_same_configuration" {
+  command = plan
+
+  module {
+    source = "./tests/fixtures/inline_certificate"
+  }
+}
+
+run "dns_record_is_created_without_https" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    enable_https           = false
+  }
+
+  assert {
+    condition     = length(aws_route53_record.alb_alias) == 1 && output.alb_url == "http://novelty.example.com"
+    error_message = "With a domain and zone, the alias record should exist with HTTPS off, so that alb_url resolves."
+  }
+}
+
+run "https_can_be_turned_off" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    domain_name            = null
+    hosted_zone_id         = null
+    enable_https           = false
+  }
+
+  assert {
+    condition     = length(aws_lb_listener.https) == 0 && length(aws_acm_certificate.this) == 0
+    error_message = "With enable_https = false there should be no HTTPS listener and no certificate."
+  }
+
+  assert {
+    condition     = aws_lb_listener.http.default_action[0].type == "forward"
+    error_message = "With enable_https = false, HTTP should forward to the service."
+  }
+}
+
+run "no_kms_grant_by_default" {
   command = plan
 
   variables {
@@ -183,16 +319,8 @@ run "kms_decrypt_defaults_to_any_key_through_secrets_services" {
   }
 
   assert {
-    condition     = jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement[1].Resource == ["*"]
-    error_message = "Without secrets_kms_key_arns, kms:Decrypt should keep its existing scope."
-  }
-
-  assert {
-    condition = jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement[1].Condition.StringEquals["kms:ViaService"] == [
-      "secretsmanager.us-west-2.amazonaws.com",
-      "ssm.us-west-2.amazonaws.com",
-    ]
-    error_message = "kms:Decrypt must stay limited to use through Secrets Manager and SSM."
+    condition     = length(jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement) == 1
+    error_message = "Without secrets_kms_key_arns, the execution role should have no kms:Decrypt statement."
   }
 }
 
@@ -210,21 +338,10 @@ run "kms_decrypt_is_limited_to_the_given_keys" {
   }
 
   assert {
-    condition     = length(jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement[1].Condition.StringEquals["kms:ViaService"]) == 2
+    condition = jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement[1].Condition.StringEquals["kms:ViaService"] == [
+      "secretsmanager.us-west-2.amazonaws.com",
+      "ssm.us-west-2.amazonaws.com",
+    ]
     error_message = "kms:Decrypt must stay limited to use through Secrets Manager and SSM."
   }
 }
-
-run "rejects_malformed_kms_key_arns" {
-  command = plan
-
-  variables {
-    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
-    secrets_kms_key_arns   = ["alias/my-key"]
-  }
-
-  expect_failures = [
-    var.secrets_kms_key_arns,
-  ]
-}
-
