@@ -23,7 +23,7 @@ mock_provider "aws" {
 
 variables {
   project_name    = "novelty-test"
-  container_image = "123456789012.dkr.ecr.us-west-2.amazonaws.com/thatdot/novelty:1.2.1"
+  container_image = "123456789012.dkr.ecr.us-west-2.amazonaws.com/thatdot/novelty:1.2.2"
 }
 
 run "defaults" {
