@@ -393,6 +393,13 @@ variable "license_key_secret_arn" {
   }
 }
 
+variable "enable_backend_tls" {
+  description = "Encrypt traffic from the load balancer to the Novelty container. Applies when enable_https is true. Each task creates its own self-signed ECDSA P-384 certificate at start, and Novelty serves HTTPS on container_port with TLS 1.3, AES-256-GCM and P-384 key exchange only. Those three limits are JVM-wide (https.protocols, https.cipherSuites, jdk.tls.namedGroups), so they also apply to outbound TLS connections the JVM makes with its default settings; set any of them in java_opts to override it. The container health check moves to plain HTTP on 127.0.0.1:8081, which serves the liveness and readiness endpoints only, so health_check_path must be one of those."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "java_opts" {
   description = "Additional Java options passed to the Novelty JVM via the JDK_JAVA_OPTIONS environment variable. The value is stored in plain text in the task definition and echoed to the container log at startup, so never put secrets here."
   type        = string
