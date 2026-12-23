@@ -48,6 +48,58 @@ resource "aws_ecs_cluster_capacity_providers" "main" {
   }
 }
 
+# The Novelty container
+locals {
+  main_container_definition = {
+    name      = var.container_name
+    image     = var.container_image
+    cpu       = var.container_cpu
+    memory    = var.container_memory
+    essential = true
+
+    portMappings = [
+      {
+        containerPort = var.container_port
+        hostPort      = var.container_port
+        protocol      = "tcp"
+      }
+    ]
+
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        "awslogs-group"         = aws_cloudwatch_log_group.ecs.name
+        "awslogs-region"        = local.aws_region
+        "awslogs-stream-prefix" = "ecs"
+      }
+    }
+
+    environment = local.container_environment
+
+    secrets = local.container_secrets
+
+    healthCheck = {
+      command     = local.container_health_check_command
+      interval    = 30
+      timeout     = 5
+      retries     = 3
+      startPeriod = 60
+    }
+  }
+
+  # With backend TLS, the Novelty container reads the keystore that an init
+  # container created on a shared volume, and starts after it. The settings
+  # are filtered, not chosen with a conditional, so that they keep their types.
+  main_container_init_settings = {
+    for key, value in local.backend_tls_main_container_settings : key => value if local.backend_tls_enabled
+  }
+
+  container_definitions = concat(
+    [merge(local.main_container_definition, local.main_container_init_settings)],
+    local.backend_tls_enabled ? [local.backend_tls_init_container_definition] : [],
+  )
+}
+
 # ECS Task Definition
 resource "aws_ecs_task_definition" "main" {
   family                   = "${var.project_name}-task"
@@ -58,44 +110,15 @@ resource "aws_ecs_task_definition" "main" {
   execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
   task_role_arn            = aws_iam_role.ecs_task_role.arn
 
-  container_definitions = jsonencode([
-    {
-      name      = var.container_name
-      image     = var.container_image
-      cpu       = var.container_cpu
-      memory    = var.container_memory
-      essential = true
+  container_definitions = jsonencode(local.container_definitions)
 
-      portMappings = [
-        {
-          containerPort = var.container_port
-          hostPort      = var.container_port
-          protocol      = "tcp"
-        }
-      ]
-
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          "awslogs-group"         = aws_cloudwatch_log_group.ecs.name
-          "awslogs-region"        = local.aws_region
-          "awslogs-stream-prefix" = "ecs"
-        }
-      }
-
-      environment = local.container_environment
-
-      secrets = local.container_secrets
-
-      healthCheck = {
-        command     = local.container_health_check_command
-        interval    = 30
-        timeout     = 5
-        retries     = 3
-        startPeriod = 60
-      }
+  # Task-scoped volume that carries the keystore between containers
+  dynamic "volume" {
+    for_each = local.backend_tls_enabled ? [local.backend_tls_volume_name] : []
+    content {
+      name = volume.value
     }
-  ])
+  }
 
   tags = merge(
     local.common_tags,
@@ -108,6 +131,11 @@ resource "aws_ecs_task_definition" "main" {
     precondition {
       condition     = length(distinct(local.container_variable_names)) == length(local.container_variable_names)
       error_message = "Container environment variable and secret names must be unique, including the ones the module sets itself (such as JDK_JAVA_OPTIONS). Pass JVM options through java_opts and the license key through license_key_secret_arn."
+    }
+
+    precondition {
+      condition     = !local.backend_tls_enabled || var.container_port != local.backend_tls_health_port
+      error_message = "With backend TLS on, port 8081 is used for the container health check. Choose another container_port, or set enable_backend_tls = false."
     }
   }
 }
@@ -136,9 +164,11 @@ resource "aws_ecs_service" "main" {
     container_port   = var.container_port
   }
 
-  # Ensure the ALB listener is created before the service
+  # Ensure the ALB listeners are created before the service. With HTTPS on, the
+  # HTTPS listener is the one that attaches the target group to the ALB.
   depends_on = [
     aws_lb_listener.http,
+    aws_lb_listener.https,
     aws_iam_role_policy_attachment.ecs_task_execution_role_policy,
     aws_iam_role_policy.ecs_task_execution_secrets
   ]

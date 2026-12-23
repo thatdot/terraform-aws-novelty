@@ -4,12 +4,12 @@
 
 output "url" {
   description = "URL to access Novelty web interface"
-  value       = var.domain_name != null ? "https://${var.domain_name}" : module.novelty.alb_url
+  value       = module.novelty.alb_url
 }
 
 output "certificate_arn" {
-  description = "ARN of the ACM certificate (created or provided)"
-  value       = local.certificate_arn
+  description = "ARN of the ACM certificate (issued by the module or provided)"
+  value       = module.novelty.certificate_arn
 }
 
 output "alb_dns_name" {

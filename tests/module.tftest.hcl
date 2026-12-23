@@ -30,6 +30,8 @@ mock_provider "aws" {
 variables {
   project_name    = "novelty-test"
   container_image = "123456789012.dkr.ecr.us-west-2.amazonaws.com/thatdot/novelty:1.2.1"
+  domain_name     = "novelty.example.com"
+  hosted_zone_id  = "Z0123456789ABCDEFGHIJ"
 }
 
 run "defaults" {
@@ -54,7 +56,7 @@ run "defaults" {
     condition = concat(
       slice(jsondecode(aws_ecs_task_definition.main.container_definitions)[0].healthCheck.command, 0, 3),
       slice(jsondecode(aws_ecs_task_definition.main.container_definitions)[0].healthCheck.command, 4, 7)
-    ) == ["CMD", "/bin/bash", "-c", "healthcheck", "8080", "/api/v2/system/liveness"]
+    ) == ["CMD", "/bin/bash", "-c", "healthcheck", "8081", "/api/v2/system/liveness"]
     error_message = "Container health check should run under bash against the container port and the v2 liveness endpoint."
   }
 
@@ -72,7 +74,7 @@ run "defaults" {
     condition = one([
       for env in jsondecode(aws_ecs_task_definition.main.container_definitions)[0].environment :
       env.value if env.name == "JDK_JAVA_OPTIONS"
-    ]) == "-Dconfig.override_with_env_vars=true"
+    ]) == "-Dconfig.override_with_env_vars=true -Dthatdot.novelty.webserver.use-tls=true -Dthatdot.novelty.webserver.use-mtls.health-endpoints.enabled=true -Dthatdot.novelty.webserver.use-mtls.health-endpoints.port=8081 -Djavax.net.ssl.keyStore=/run/backend-tls/web.p12 -Djavax.net.ssl.keyStoreType=PKCS12 @/run/backend-tls/jvm.args -Dhttps.protocols=TLSv1.3 -Dhttps.cipherSuites=TLS_AES_256_GCM_SHA384 -Djdk.tls.namedGroups=secp384r1"
     error_message = "JDK_JAVA_OPTIONS must enable CONFIG_FORCE_* overrides, and not carry the license key."
   }
 
@@ -160,22 +162,161 @@ run "rejects_malformed_inputs" {
   ]
 }
 
-run "https_listener_defaults_to_post_quantum_policy" {
+
+
+
+run "rejects_malformed_kms_key_arns" {
   command = plan
 
   variables {
     license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
-    enable_https           = true
+    secrets_kms_key_arns   = ["alias/my-key"]
+  }
+
+  expect_failures = [
+    var.secrets_kms_key_arns,
+  ]
+}
+
+run "https_is_on_by_default_with_a_cnsa_2_policy_and_p384_certificate" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+  }
+
+  assert {
+    condition     = aws_lb_listener.https[0].ssl_policy == "ELBSecurityPolicy-TLS13-1-3-CNSA2-INTEROP1-FIPS-PQ-2026-07"
+    error_message = "The HTTPS listener should exist by default and use the CNSA 2.0 policy."
+  }
+
+  assert {
+    condition     = aws_acm_certificate.this[0].key_algorithm == "EC_secp384r1" && aws_acm_certificate.this[0].domain_name == "novelty.example.com"
+    error_message = "The module should issue an ECDSA P-384 certificate for domain_name."
+  }
+
+  assert {
+    condition     = aws_lb_listener.http.default_action[0].type == "redirect"
+    error_message = "HTTP should redirect to HTTPS by default."
+  }
+
+  assert {
+    condition     = length(aws_route53_record.alb_alias) == 1 && output.alb_url == "https://novelty.example.com"
+    error_message = "The module should create the alias record and report the HTTPS URL of the domain."
+  }
+}
+
+run "https_needs_a_domain_or_a_certificate" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    domain_name            = null
+    hosted_zone_id         = null
+  }
+
+  expect_failures = [
+    aws_acm_certificate.this,
+  ]
+}
+
+run "provided_certificate_is_used_as_is" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    domain_name            = null
+    hosted_zone_id         = null
+    create_certificate     = false
     certificate_arn        = "arn:aws:acm:us-west-2:123456789012:certificate/12345678-1234-1234-1234-123456789012"
   }
 
   assert {
-    condition     = aws_lb_listener.https[0].ssl_policy == "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09"
-    error_message = "The HTTPS listener should default to the post-quantum TLS 1.2+ policy."
+    condition     = aws_lb_listener.https[0].certificate_arn == "arn:aws:acm:us-west-2:123456789012:certificate/12345678-1234-1234-1234-123456789012"
+    error_message = "A provided certificate should be used on the listener."
+  }
+
+  assert {
+    condition     = length(aws_acm_certificate.this) == 0 && length(aws_route53_record.alb_alias) == 0
+    error_message = "With certificate_arn and no domain, the module should issue no certificate and create no DNS record."
   }
 }
 
-run "kms_decrypt_defaults_to_any_key_through_secrets_services" {
+run "certificate_arn_needs_create_certificate_off" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    certificate_arn        = "arn:aws:acm:us-west-2:123456789012:certificate/12345678-1234-1234-1234-123456789012"
+  }
+
+  expect_failures = [
+    aws_acm_certificate.this,
+  ]
+}
+
+run "own_certificate_is_required_when_the_module_issues_none" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    create_certificate     = false
+  }
+
+  expect_failures = [
+    aws_lb_listener.https,
+  ]
+}
+
+run "certificate_created_in_same_configuration" {
+  command = plan
+
+  module {
+    source = "./tests/fixtures/inline_certificate"
+  }
+}
+
+run "dns_record_is_created_without_https" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    enable_https           = false
+  }
+
+  assert {
+    condition     = length(aws_route53_record.alb_alias) == 1 && output.alb_url == "http://novelty.example.com"
+    error_message = "With a domain and zone, the alias record should exist with HTTPS off, so that alb_url resolves."
+  }
+}
+
+run "https_can_be_turned_off" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    domain_name            = null
+    hosted_zone_id         = null
+    enable_https           = false
+  }
+
+  assert {
+    condition     = length(aws_lb_listener.https) == 0 && length(aws_acm_certificate.this) == 0
+    error_message = "With enable_https = false there should be no HTTPS listener and no certificate."
+  }
+
+  assert {
+    condition     = aws_lb_listener.http.default_action[0].type == "forward"
+    error_message = "With enable_https = false, HTTP should forward to the service."
+  }
+
+  assert {
+    condition     = aws_lb_target_group.main.protocol == "HTTP" && length(jsondecode(aws_ecs_task_definition.main.container_definitions)) == 1 && !strcontains(local.java_opts_value, "use-tls")
+    error_message = "Without an HTTPS listener there should be no backend TLS."
+  }
+}
+
+run "no_kms_grant_by_default" {
   command = plan
 
   variables {
@@ -183,16 +324,8 @@ run "kms_decrypt_defaults_to_any_key_through_secrets_services" {
   }
 
   assert {
-    condition     = jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement[1].Resource == ["*"]
-    error_message = "Without secrets_kms_key_arns, kms:Decrypt should keep its existing scope."
-  }
-
-  assert {
-    condition = jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement[1].Condition.StringEquals["kms:ViaService"] == [
-      "secretsmanager.us-west-2.amazonaws.com",
-      "ssm.us-west-2.amazonaws.com",
-    ]
-    error_message = "kms:Decrypt must stay limited to use through Secrets Manager and SSM."
+    condition     = length(jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement) == 1
+    error_message = "Without secrets_kms_key_arns, the execution role should have no kms:Decrypt statement."
   }
 }
 
@@ -210,21 +343,122 @@ run "kms_decrypt_is_limited_to_the_given_keys" {
   }
 
   assert {
-    condition     = length(jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement[1].Condition.StringEquals["kms:ViaService"]) == 2
+    condition = jsondecode(aws_iam_role_policy.ecs_task_execution_secrets.policy).Statement[1].Condition.StringEquals["kms:ViaService"] == [
+      "secretsmanager.us-west-2.amazonaws.com",
+      "ssm.us-west-2.amazonaws.com",
+    ]
     error_message = "kms:Decrypt must stay limited to use through Secrets Manager and SSM."
   }
 }
 
-run "rejects_malformed_kms_key_arns" {
+run "backend_is_encrypted_by_default" {
   command = plan
 
   variables {
     license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
-    secrets_kms_key_arns   = ["alias/my-key"]
   }
 
-  expect_failures = [
-    var.secrets_kms_key_arns,
-  ]
+  assert {
+    condition     = aws_lb_target_group.main.protocol == "HTTPS" && aws_lb_target_group.main.health_check[0].protocol == "HTTPS"
+    error_message = "With HTTPS on, the load balancer should reach the container and check its health over HTTPS."
+  }
+
+  assert {
+    condition     = aws_lb_target_group.main.name == "novelty-test-tls"
+    error_message = "The HTTPS target group needs its own name, so that it can replace the HTTP one."
+  }
+
+  assert {
+    condition     = [for c in jsondecode(aws_ecs_task_definition.main.container_definitions) : c.name] == ["novelty", "backend-tls-init"]
+    error_message = "The task should run Novelty and the backend TLS init container."
+  }
+
+  assert {
+    condition     = [for v in aws_ecs_task_definition.main.volume : v.name] == ["backend-tls"]
+    error_message = "The task should have a volume that carries the keystore between containers."
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.main.container_definitions)[0].dependsOn == [{ containerName = "backend-tls-init", condition = "SUCCESS" }]
+    error_message = "Novelty should start only after the init container has created the keystore."
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.main.container_definitions)[0].mountPoints == [{ sourceVolume = "backend-tls", containerPath = "/run/backend-tls", readOnly = true }]
+    error_message = "Novelty should mount the keystore read-only."
+  }
+
+  assert {
+    condition     = local.backend_tls_init_container_definition.essential == false && local.backend_tls_init_container_definition.image == var.container_image && !can(local.backend_tls_init_container_definition.secrets)
+    error_message = "The init container should be non-essential, reuse the product image, and need no secret."
+  }
+
+  assert {
+    condition     = strcontains(local.backend_tls_init_script, "-keyalg EC -groupname secp384r1 -sigalg SHA384withECDSA") && strcontains(local.backend_tls_init_script, "-storepass:env BACKEND_TLS_PASS")
+    error_message = "The keystore should hold an ECDSA P-384 key, and its password should not be on keytool's command line."
+  }
+
+  assert {
+    condition     = !strcontains(local.java_opts_value, "keyStorePassword")
+    error_message = "The keystore password must not appear in JDK_JAVA_OPTIONS."
+  }
 }
 
+run "backend_tls_can_be_turned_off" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    enable_backend_tls     = false
+  }
+
+  assert {
+    condition     = aws_lb_target_group.main.protocol == "HTTP" && aws_lb_target_group.main.health_check[0].protocol == "HTTP" && aws_lb_target_group.main.name == "novelty-test-tg"
+    error_message = "With enable_backend_tls = false, the target group should stay on HTTP under its original name."
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_ecs_task_definition.main.container_definitions)) == 1 && length(aws_ecs_task_definition.main.volume) == 0
+    error_message = "With enable_backend_tls = false, there should be no init container and no volume."
+  }
+
+  assert {
+    condition     = !can(jsondecode(aws_ecs_task_definition.main.container_definitions)[0].dependsOn) && !can(jsondecode(aws_ecs_task_definition.main.container_definitions)[0].mountPoints)
+    error_message = "With no init container, the Novelty container definition should carry no mounts or dependencies."
+  }
+
+  assert {
+    condition     = local.java_opts_value == "-Dconfig.override_with_env_vars=true" && jsondecode(aws_ecs_task_definition.main.container_definitions)[0].healthCheck.command[5] == "8080"
+    error_message = "With enable_backend_tls = false, the JVM options and the health check port should be unchanged."
+  }
+}
+
+run "jvm_tls_limits_can_be_overridden" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    java_opts              = "-Djdk.tls.namedGroups=secp384r1,secp521r1 -Dhttps.protocols=TLSv1.3,TLSv1.2"
+  }
+
+  assert {
+    condition     = !strcontains(local.java_opts_value, "-Djdk.tls.namedGroups=secp384r1 ") && !endswith(local.java_opts_value, "-Djdk.tls.namedGroups=secp384r1") && !strcontains(local.java_opts_value, "-Dhttps.protocols=TLSv1.3 ")
+    error_message = "JVM-wide TLS settings given in java_opts should not be set a second time by the module."
+  }
+
+  assert {
+    condition     = strcontains(local.java_opts_value, "-Dhttps.cipherSuites=TLS_AES_256_GCM_SHA384")
+    error_message = "A JVM-wide TLS setting that java_opts leaves alone should still be set by the module."
+  }
+}
+
+run "backend_tls_health_port_must_be_free" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    container_port         = 8081
+  }
+
+  expect_failures = [aws_ecs_task_definition.main]
+}

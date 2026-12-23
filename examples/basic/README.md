@@ -7,6 +7,7 @@ Simplest deployment of Novelty on AWS ECS Fargate with minimal configuration.
 - AWS CLI configured with credentials
 - Terraform >= 1.5.0
 - Default VPC in the target region
+- A public Route53 hosted zone for your domain
 - Novelty Docker image pushed to your private ECR repository
 - Novelty license key stored in AWS Secrets Manager (see [License Key](../../README.md#license-key)); you pass the secret's ARN as `license_key_secret_arn`
 
@@ -17,6 +18,8 @@ Simplest deployment of Novelty on AWS ECS Fargate with minimal configuration.
 ```hcl
 container_image        = "YOUR_ACCOUNT_ID.dkr.ecr.us-west-2.amazonaws.com/thatdot/novelty:1.2.1"
 license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+domain_name            = "novelty.example.com"
+hosted_zone_id         = "Z0123456789ABCDEFGHIJ"
 ```
 
 2. Deploy:
@@ -43,7 +46,8 @@ terraform destroy
 
 - ECS Fargate cluster with Container Insights
 - ECS service running 1 Novelty container (2 vCPU, 4 GB)
-- Internet-facing Application Load Balancer (HTTP)
+- Internet-facing Application Load Balancer: HTTPS on 443 under a CNSA 2.0 policy, and HTTP on 80 redirecting to it
+- ACM certificate with an ECDSA P-384 key, and Route53 records for validation and for your domain
 - Security groups for ALB and ECS tasks
 - CloudWatch log group
 - IAM roles for task execution
@@ -60,10 +64,10 @@ terraform destroy
 
 ## CNSA Level
 
-This example does not meet CNSA 1.0. It has no HTTPS: every hop is plain HTTP, from the client to the container.
+This example uses the module's defaults: CNSA 1.0 algorithms on every hop, and CNSA 2.0 key exchange (ML-KEM-1024) between clients and the load balancer for clients that offer it.
 
-See [CNSA Level](../../README.md#cnsa-level) in the module README for what each setting gives.
+See [CNSA Level](../../README.md#cnsa-level) in the module README for each hop, the limits, and the settings that lower the level.
 
 ## Next Steps
 
-See the [complete example](../complete/) for HTTPS, custom domains, and advanced configuration.
+See the [complete example](../complete/) for custom VPCs, your own certificate, and advanced configuration.
