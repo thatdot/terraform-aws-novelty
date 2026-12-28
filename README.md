@@ -102,7 +102,7 @@ Two things follow from ECS fetching the secret at task start:
 
 ```hcl
 module "novelty" {
-  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.0.0"
+  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.1.0"
 
   project_name = "my-novelty"
 
@@ -122,7 +122,7 @@ output "url" {
 
 ```hcl
 module "novelty" {
-  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.0.0"
+  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.1.0"
 
   project_name = "novelty-prod"
   environment  = "prod"
@@ -344,7 +344,7 @@ See the [examples](./examples/) directory for complete usage examples:
 
 ```hcl
 module "novelty" {
-  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.0.0"
+  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.1.0"
 
   project_name    = "novelty"
   container_image = "<your-account-id>.dkr.ecr.<region>.amazonaws.com/thatdot/novelty:<tag>"
@@ -360,7 +360,7 @@ module "novelty" {
 
 ```hcl
 module "novelty" {
-  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.0.0"
+  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.1.0"
 
   project_name    = "novelty"
   container_image = "<your-account-id>.dkr.ecr.<region>.amazonaws.com/thatdot/novelty:<tag>"
@@ -391,7 +391,7 @@ The license key has its own input, `license_key_secret_arn` (see [License Key](#
 
 ```hcl
 module "novelty" {
-  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.0.0"
+  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.1.0"
 
   project_name    = "novelty"
   container_image = "<your-account-id>.dkr.ecr.<region>.amazonaws.com/thatdot/novelty:<tag>"
@@ -411,7 +411,7 @@ module "novelty" {
 
 ```hcl
 module "novelty" {
-  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.0.0"
+  source = "github.com/thatdot/terraform-aws-novelty?ref=v2.1.0"
 
   project_name    = "novelty"
   container_image = "<your-account-id>.dkr.ecr.<region>.amazonaws.com/thatdot/novelty:<tag>"
