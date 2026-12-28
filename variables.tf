@@ -283,13 +283,33 @@ variable "enable_deletion_protection" {
 # -----------------------------------------------------------------------------
 
 variable "enable_https" {
-  description = "Enable HTTPS listener on the ALB. Requires certificate_arn."
+  description = "Serve HTTPS on the ALB and redirect HTTP to it. On by default, and requires either domain_name with hosted_zone_id, or certificate_arn. Set to false to serve plain HTTP."
   type        = bool
-  default     = false
+  default     = true
+  nullable    = false
+}
+
+variable "domain_name" {
+  description = "Domain name for the deployment (e.g., 'novelty.example.com'). The module issues an ECDSA P-384 ACM certificate for it, unless create_certificate is false, and creates its DNS record when hosted_zone_id is set."
+  type        = string
+  default     = null
+}
+
+variable "hosted_zone_id" {
+  description = "ID of the public Route53 hosted zone that serves domain_name. Used to validate the certificate and to create the alias record for the ALB."
+  type        = string
+  default     = null
+}
+
+variable "create_certificate" {
+  description = "Issue an ECDSA P-384 ACM certificate for domain_name, validated through hosted_zone_id. Set false to use your own certificate through certificate_arn."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "certificate_arn" {
-  description = "ARN of the ACM certificate for HTTPS. Required if enable_https is true."
+  description = "ARN of an existing ACM certificate to use for HTTPS. Requires create_certificate = false."
   type        = string
   default     = null
 
@@ -300,9 +320,9 @@ variable "certificate_arn" {
 }
 
 variable "ssl_policy" {
-  description = "SSL policy for the HTTPS listener."
+  description = "TLS security policy for the HTTPS listener. The default is a CNSA 2.0 policy: TLS 1.3 only, AES-256 only, and ML-KEM-1024 key exchange with classical P-384 as the fallback. Clients that support neither ML-KEM-1024 nor P-384 (for example, ones that offer only X25519), or only TLS 1.2, cannot connect: set ELBSecurityPolicy-TLS13-1-2-PQ-2025-09 for those."
   type        = string
-  default     = "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09"
+  default     = "ELBSecurityPolicy-TLS13-1-3-CNSA2-INTEROP1-FIPS-PQ-2026-07"
 }
 
 # -----------------------------------------------------------------------------
@@ -325,13 +345,14 @@ variable "log_retention_days" {
 # -----------------------------------------------------------------------------
 
 variable "alb_ingress_cidr_blocks" {
-  description = "CIDR blocks allowed to access the ALB. Defaults to 0.0.0.0/0 (open to internet)."
+  description = "IPv4 CIDR blocks allowed to reach the ALB. This is required and has no default: say who may connect. [\"0.0.0.0/0\"] opens the ALB to the internet."
   type        = list(string)
-  default     = ["0.0.0.0/0"]
+  nullable    = false
 
+  # The security group rules take IPv4 only; cidrhost alone also accepts IPv6
   validation {
-    condition     = alltrue([for cidr in var.alb_ingress_cidr_blocks : can(cidrhost(cidr, 0))])
-    error_message = "All values must be valid CIDR blocks."
+    condition     = length(var.alb_ingress_cidr_blocks) > 0 && alltrue([for cidr in var.alb_ingress_cidr_blocks : can(cidrhost(cidr, 0)) && !strcontains(cidr, ":")])
+    error_message = "alb_ingress_cidr_blocks must list at least one CIDR block, and every entry must be a valid IPv4 one (e.g., 203.0.113.0/24). IPv6 is not supported."
   }
 }
 
@@ -348,7 +369,7 @@ variable "additional_execution_role_policy_arns" {
 }
 
 variable "secrets_kms_key_arns" {
-  description = "ARNs of the customer managed KMS keys that encrypt the license key and container secrets. When set, the execution role may decrypt with these keys only. When empty, it may decrypt with any key, but only through Secrets Manager and SSM. Secrets under the AWS managed keys need no entry."
+  description = "ARNs of the customer managed KMS keys that encrypt the license key, the container secrets, and the secret in backend_tls_secret_arn. The execution role may decrypt with these keys only, and only through Secrets Manager and SSM. Secrets under the AWS managed keys need no entry."
   type        = list(string)
   default     = []
   nullable    = false
@@ -370,6 +391,31 @@ variable "license_key_secret_arn" {
   validation {
     condition     = can(regex("^arn:aws[a-z-]*:(secretsmanager|ssm):\\S+$", var.license_key_secret_arn))
     error_message = "license_key_secret_arn must be the ARN of a Secrets Manager secret or an SSM parameter."
+  }
+}
+
+variable "enable_backend_tls" {
+  description = "Encrypt traffic from the load balancer to the Novelty container. Applies when enable_https is true. Each task creates its own self-signed ECDSA P-384 certificate at start, unless create_backend_tls_certificate is false, and Novelty serves HTTPS on container_port with TLS 1.3, AES-256-GCM and P-384 key exchange only. Those three limits are JVM-wide (https.protocols, https.cipherSuites, jdk.tls.namedGroups), so they also apply to outbound TLS connections the JVM makes with its default settings; set any of them in java_opts to override it. The container health check moves to plain HTTP on 127.0.0.1:8081, which serves the liveness and readiness endpoints only, so health_check_path must be one of those."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "create_backend_tls_certificate" {
+  description = "Let each task create its own self-signed certificate for backend TLS. Set false to use your own certificate through backend_tls_secret_arn. Not used when there is no backend TLS (enable_https = false, or enable_backend_tls = false)."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "backend_tls_secret_arn" {
+  description = "ARN of an existing Secrets Manager secret that holds your own certificate for backend TLS. Requires create_backend_tls_certificate = false. The secret's value is a JSON object with two strings: keystore (a base64-encoded PKCS12 file with one private key, its certificate and any intermediates) and password (the password of that file). Use the complete ARN, including the random 6-character suffix, without a ':json-key' suffix. If a customer managed KMS key encrypts the secret, also list the key in secrets_kms_key_arns."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.backend_tls_secret_arn == null || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[^:\\s]+$", var.backend_tls_secret_arn))
+    error_message = "backend_tls_secret_arn must be the full ARN of a Secrets Manager secret, without a ':json-key:version-stage:version-id' suffix."
   }
 }
 

@@ -36,6 +36,13 @@ module "novelty" {
   container_image        = var.container_image
   license_key_secret_arn = var.license_key_secret_arn
   java_opts              = var.java_opts
+
+  # CI has no domain or hosted zone to issue a certificate for
+  enable_https = false
+
+  # The CI runner checks the deployment through the load balancer from the
+  # internet, and its address is not known in advance
+  alb_ingress_cidr_blocks = ["0.0.0.0/0"]
 }
 
 output "alb_url" {
