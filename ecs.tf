@@ -137,6 +137,16 @@ resource "aws_ecs_task_definition" "main" {
       condition     = !local.backend_tls_enabled || var.container_port != local.backend_tls_health_port
       error_message = "With backend TLS on, port 8081 is used for the container health check. Choose another container_port, or set enable_backend_tls = false."
     }
+
+    precondition {
+      condition     = !local.create_backend_tls_certificate || var.backend_tls_secret_arn == null
+      error_message = "backend_tls_secret_arn is set, but each task is also creating its own certificate. Set create_backend_tls_certificate = false to use your own."
+    }
+
+    precondition {
+      condition     = !local.use_own_backend_tls_certificate || var.backend_tls_secret_arn != null
+      error_message = "create_backend_tls_certificate is false, so backend TLS needs your own certificate: set backend_tls_secret_arn, or set enable_backend_tls = false to leave traffic to the container unencrypted."
+    }
   }
 }
 

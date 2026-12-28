@@ -117,10 +117,13 @@ locals {
 
   # ARNs the execution role must be able to read. A Secrets Manager valueFrom
   # may end in ':json-key:version-stage:version-id'; IAM needs the bare secret ARN.
-  container_secret_arns = distinct([
-    for secret in local.container_secrets :
-    try(regex("^arn:[^:]*:secretsmanager:[^:]*:[^:]*:secret:[^:]+", secret.valueFrom), secret.valueFrom)
-  ])
+  container_secret_arns = distinct(concat(
+    [
+      for secret in local.container_secrets :
+      try(regex("^arn:[^:]*:secretsmanager:[^:]*:[^:]*:secret:[^:]+", secret.valueFrom), secret.valueFrom)
+    ],
+    local.use_own_backend_tls_certificate ? [local.backend_tls_secret_arn] : []
+  ))
 
   # Get current AWS region from provider for log configuration
   # This uses a data source since we can't use var.aws_region anymore (provider config is in root module)
