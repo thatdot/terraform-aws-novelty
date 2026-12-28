@@ -119,6 +119,9 @@ module "novelty" {
   # HTTPS is on by default: the module issues a certificate for this domain
   domain_name    = "novelty.example.com"
   hosted_zone_id = "Z0123456789ABCDEFGHIJ"
+
+  # Required: who can reach the load balancer (["0.0.0.0/0"] opens it to the internet)
+  alb_ingress_cidr_blocks = ["203.0.113.0/24"]
 }
 
 output "url" {
@@ -160,6 +163,9 @@ module "novelty" {
   tags = {
     Team = "platform"
   }
+
+  # Required: who can reach the load balancer (["0.0.0.0/0"] opens it to the internet)
+  alb_ingress_cidr_blocks = ["203.0.113.0/24"]
 }
 ```
 
@@ -226,6 +232,7 @@ See the [examples](./examples/) directory for complete usage examples:
 | `project_name`    | Project name for resource naming (3-32 chars, alphanumeric with hyphens)               | `string` |
 | `container_image` | Docker image URI from your ECR repository (e.g., 'account.dkr.ecr.region.amazonaws.com/thatdot/novelty:tag') | `string` |
 | `license_key_secret_arn` | ARN of the Secrets Manager secret (or SSM parameter) holding the license key. See [License Key](#license-key) | `string` |
+| `alb_ingress_cidr_blocks` | CIDR blocks allowed to reach the load balancer. There is no default; `["0.0.0.0/0"]` opens it to the internet | `list(string)` |
 
 ### Environment
 
@@ -326,7 +333,6 @@ With HTTPS on, traffic from the load balancer to the containers is HTTPS as well
 
 | Name                                    | Description                                                                                                             | Type           | Default         |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------- | --------------- |
-| `alb_ingress_cidr_blocks`               | CIDR blocks allowed to access ALB                                                                                       | `list(string)` | `["0.0.0.0/0"]` |
 | `additional_task_role_policy_arns`      | Additional IAM policies for task role                                                                                   | `list(string)` | `[]`            |
 | `additional_execution_role_policy_arns` | Additional IAM policies for execution role                                                                              | `list(string)` | `[]`            |
 | `secrets_kms_key_arns`                  | Customer managed KMS keys the execution role may decrypt secrets with. Secrets under the AWS managed keys need no entry | `list(string)` | `[]`            |
@@ -406,6 +412,9 @@ module "novelty" {
 
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.public_subnets
+
+  # Required: who can reach the load balancer (["0.0.0.0/0"] opens it to the internet)
+  alb_ingress_cidr_blocks = ["203.0.113.0/24"]
 }
 ```
 
@@ -436,6 +445,9 @@ module "novelty" {
       value = "0.0.0.0"
     }
   ]
+
+  # Required: who can reach the load balancer (["0.0.0.0/0"] opens it to the internet)
+  alb_ingress_cidr_blocks = ["203.0.113.0/24"]
 }
 ```
 
@@ -463,6 +475,9 @@ module "novelty" {
       valueFrom = "arn:aws:secretsmanager:us-west-2:123456789012:secret:db-pass-AbCdEf"
     }
   ]
+
+  # Required: who can reach the load balancer (["0.0.0.0/0"] opens it to the internet)
+  alb_ingress_cidr_blocks = ["203.0.113.0/24"]
 }
 ```
 
@@ -482,6 +497,9 @@ module "novelty" {
   create_certificate = false
   certificate_arn    = "arn:aws:acm:us-west-2:123456789012:certificate/..."
   domain_name     = "novelty.example.com"
+
+  # Required: who can reach the load balancer (["0.0.0.0/0"] opens it to the internet)
+  alb_ingress_cidr_blocks = ["203.0.113.0/24"]
 }
 ```
 
@@ -501,6 +519,9 @@ module "novelty" {
 
   # Accept clients that offer only X25519, or only TLS 1.2
   ssl_policy = "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09"
+
+  # Required: who can reach the load balancer (["0.0.0.0/0"] opens it to the internet)
+  alb_ingress_cidr_blocks = ["203.0.113.0/24"]
 }
 ```
 
@@ -518,9 +539,16 @@ Version 3.0 makes the secure settings the defaults. Review each row before you u
 | Backend TLS limits the JVM's TLS settings, which also apply to outbound connections | Make sure the servers Novelty connects to over TLS accept TLS 1.3 with AES-256 and P-384 key exchange. If a server does not, override `jdk.tls.namedGroups`, `https.protocols` or `https.cipherSuites` in `java_opts`, or set `enable_backend_tls = false`. |
 | `ssl_policy` defaults to a CNSA 2.0 policy                     | Nothing if your clients support TLS 1.3 with AES-256 and either ML-KEM-1024 or P-384. Otherwise set `ssl_policy = "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09"`. |
 | `kms:Decrypt` is no longer granted on every key                | If a secret is encrypted with a customer managed KMS key, list the key in `secrets_kms_key_arns`. Secrets under the AWS managed keys need nothing.           |
+| `alb_ingress_cidr_blocks` has no default | Set it to the CIDR blocks that may reach the load balancer. `["0.0.0.0/0"]` keeps the old behaviour, open to the internet. |
 | `alb_url` reports `https://<domain_name>` when a domain is set | Update anything that parses this output.                                                                                                                     |
 
-`create_certificate` and `enable_backend_tls` are new in 3.0. `enable_https`, `certificate_arn`, `ssl_policy` and `secrets_kms_key_arns` all exist in 2.1. Set them explicitly there first, and the upgrade to 3.0 changes nothing for those settings.
+`create_certificate` and `enable_backend_tls` are new in 3.0. `enable_https`, `certificate_arn`, `ssl_policy`, `secrets_kms_key_arns` and `alb_ingress_cidr_blocks` all exist in 2.1. Set them explicitly there first, and the upgrade to 3.0 changes nothing for those settings.
+
+Three defaults stay as they were, so that a deployment into the default VPC works and can be removed:
+
+- `assign_public_ip = true`: with no network given, the module uses the default VPC's subnets, which are normally public. Tasks there need a public IP to pull the image and reach the license server. Set `false` for private subnets with a NAT gateway.
+- `internal_alb = false`: an internal load balancer is reachable only from inside the VPC or a network connected to it. `alb_ingress_cidr_blocks` limits who can connect.
+- `enable_deletion_protection = false`: deletion protection blocks `terraform destroy`. Set `true` in production.
 
 ### From Direct Terraform to Module
 

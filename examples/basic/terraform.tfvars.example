@@ -22,3 +22,8 @@ license_key_secret_arn = ""                            # Required - ARN of the s
 # creates its DNS record in this public hosted zone.
 domain_name    = "novelty.example.com"
 hosted_zone_id = "Z0123456789ABCDEFGHIJ"
+
+# Load Balancer Access (Required)
+# Who can reach the load balancer. ["0.0.0.0/0"] opens it to the internet;
+# list your own CIDR blocks to restrict it.
+alb_ingress_cidr_blocks = ["0.0.0.0/0"]

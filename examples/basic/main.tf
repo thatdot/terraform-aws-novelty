@@ -59,6 +59,9 @@ module "novelty" {
   domain_name    = var.domain_name
   hosted_zone_id = var.hosted_zone_id
 
+  # Required: Who can reach the load balancer
+  alb_ingress_cidr_blocks = var.alb_ingress_cidr_blocks
+
   # Optional: Environment tag (defaults to "dev")
   environment = "dev"
 

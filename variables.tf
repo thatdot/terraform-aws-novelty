@@ -345,13 +345,12 @@ variable "log_retention_days" {
 # -----------------------------------------------------------------------------
 
 variable "alb_ingress_cidr_blocks" {
-  description = "CIDR blocks allowed to access the ALB. Defaults to 0.0.0.0/0 (open to internet)."
+  description = "CIDR blocks allowed to reach the load balancer. There is no default: you choose who can connect. [\"0.0.0.0/0\"] opens it to the internet."
   type        = list(string)
-  default     = ["0.0.0.0/0"]
 
   validation {
-    condition     = alltrue([for cidr in var.alb_ingress_cidr_blocks : can(cidrhost(cidr, 0))])
-    error_message = "All values must be valid CIDR blocks."
+    condition     = length(var.alb_ingress_cidr_blocks) > 0 && alltrue([for cidr in var.alb_ingress_cidr_blocks : can(cidrhost(cidr, 0))])
+    error_message = "Provide at least one CIDR block, and make every value a valid CIDR block (e.g., 10.0.0.0/8)."
   }
 }
 

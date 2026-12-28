@@ -18,4 +18,6 @@ module "novelty" {
 
   domain_name    = "novelty.example.com"
   hosted_zone_id = "Z0123456789ABCDEFGHIJ"
+
+  alb_ingress_cidr_blocks = ["10.0.0.0/8"]
 }

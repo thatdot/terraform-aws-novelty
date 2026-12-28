@@ -32,6 +32,8 @@ variables {
   container_image = "123456789012.dkr.ecr.us-west-2.amazonaws.com/thatdot/novelty:1.2.2"
   domain_name     = "novelty.example.com"
   hosted_zone_id  = "Z0123456789ABCDEFGHIJ"
+
+  alb_ingress_cidr_blocks = ["10.0.0.0/8"]
 }
 
 run "defaults" {
@@ -175,6 +177,48 @@ run "rejects_malformed_kms_key_arns" {
 
   expect_failures = [
     var.secrets_kms_key_arns,
+  ]
+}
+
+run "ingress_is_limited_to_the_given_cidr_blocks" {
+  command = plan
+
+  variables {
+    license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+  }
+
+  assert {
+    condition = alltrue([
+      for rule in [aws_security_group_rule.alb_http_ingress, aws_security_group_rule.alb_https_ingress[0]] :
+      rule.cidr_blocks == tolist(["10.0.0.0/8"])
+    ])
+    error_message = "The load balancer should accept traffic only from alb_ingress_cidr_blocks."
+  }
+}
+
+run "rejects_empty_ingress_cidr_blocks" {
+  command = plan
+
+  variables {
+    license_key_secret_arn  = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    alb_ingress_cidr_blocks = []
+  }
+
+  expect_failures = [
+    var.alb_ingress_cidr_blocks,
+  ]
+}
+
+run "rejects_malformed_ingress_cidr_blocks" {
+  command = plan
+
+  variables {
+    license_key_secret_arn  = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    alb_ingress_cidr_blocks = ["10.0.0.0/8", "10.0.0.0"]
+  }
+
+  expect_failures = [
+    var.alb_ingress_cidr_blocks,
   ]
 }
 

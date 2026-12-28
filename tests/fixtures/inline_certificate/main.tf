@@ -19,4 +19,6 @@ module "novelty" {
 
   create_certificate = false
   certificate_arn    = aws_acm_certificate.own.arn
+
+  alb_ingress_cidr_blocks = ["10.0.0.0/8"]
 }
