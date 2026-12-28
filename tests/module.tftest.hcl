@@ -222,6 +222,19 @@ run "rejects_malformed_ingress_cidr_blocks" {
   ]
 }
 
+run "rejects_ipv6_ingress_cidr_blocks" {
+  command = plan
+
+  variables {
+    license_key_secret_arn  = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+    alb_ingress_cidr_blocks = ["203.0.113.0/24", "::/0"]
+  }
+
+  expect_failures = [
+    var.alb_ingress_cidr_blocks,
+  ]
+}
+
 run "https_is_on_by_default_with_a_cnsa_2_policy_and_p384_certificate" {
   command = plan
 

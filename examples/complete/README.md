@@ -15,12 +15,14 @@ Production-ready deployment of Novelty on AWS ECS Fargate with HTTPS and custom 
 1. Create `terraform.tfvars`:
 
 ```hcl
-project_name            = "novelty-prod"
-container_image         = "YOUR_ACCOUNT_ID.dkr.ecr.us-west-2.amazonaws.com/thatdot/novelty:1.2.2"
-license_key_secret_arn  = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
-domain_name             = "novelty.example.com"
-hosted_zone_id          = "Z0123456789ABCDEFGHIJ"
-alb_ingress_cidr_blocks = ["0.0.0.0/0"] # open to the internet; list your own CIDR blocks to restrict it
+project_name           = "novelty-prod"
+container_image        = "YOUR_ACCOUNT_ID.dkr.ecr.us-west-2.amazonaws.com/thatdot/novelty:1.2.2"
+license_key_secret_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:novelty/license-key-AbCdEf"
+domain_name            = "novelty.example.com"
+hosted_zone_id         = "Z0123456789ABCDEFGHIJ"
+
+# Opens the load balancer to the internet: narrow this to your own IPv4 ranges
+alb_ingress_cidr_blocks = ["0.0.0.0/0"]
 ```
 
 To find your hosted zone ID:
