@@ -18,3 +18,9 @@ container_image = "<your-account-id>.dkr.ecr.<region>.amazonaws.com/thatdot/nove
 # Novelty License (Required)
 # Store the key in AWS Secrets Manager and pass the secret's ARN here
 license_key_secret_arn = ""                            # Required - ARN of the secret holding your license key
+
+# Domain (Required)
+# HTTPS is on by default. The module issues a certificate for this domain and
+# creates its DNS record in this public hosted zone.
+domain_name    = "novelty.example.com"
+hosted_zone_id = "Z0123456789ABCDEFGHIJ"
